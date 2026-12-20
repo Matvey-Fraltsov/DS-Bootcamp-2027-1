@@ -18,7 +18,15 @@ TRAP_WORDS = re.compile(r"\b(год\w*|г\.|км|пробег\w*|м2|кв\.?|э�
 CURRENCY_RE = re.compile(r"(₽|руб\w*|р\.?|млн|тыс\w*|тыщ|т\.р\.?|к|k)\b", re.I)
 
 
-def candidate_features(messages: list[dict], vertical: str, cand: Candidate, total_cands: int) -> list[float]:
+
+def candidate_features(
+    messages: list[dict],
+    vertical: str,
+    cand: Candidate,
+    total_cands: int,
+    max_value: float,
+    value_rank: float,
+) -> list[float]:
     buyer_msgs = buyer_texts(messages)
     n_msgs = max(1, len(buyer_msgs))
     text = buyer_msgs[cand.msg_idx] if cand.msg_idx < len(buyer_msgs) else ""
@@ -40,12 +48,17 @@ def candidate_features(messages: list[dict], vertical: str, cand: Candidate, tot
         float(cand.msg_idx / n_msgs),
         float(cand.start),
         float(total_cands),
-        float(val / max(1.0, cand.value)),
+
+        # Новые признаки
+        float(val == max_value),
+        float(value_rank),
+
         float(bool(CURRENCY_RE.search(cand.text + " " + right[:12]))),
         float(bool(PRICE_WORDS.search(ctx))),
         float(bool(TRAP_WORDS.search(ctx))),
         *v_onehot,
     ]
+
 
 
 @dataclass
@@ -64,10 +77,29 @@ class PriceRanker:
             if not cands:
                 continue
             has_pos = target != "NONE" and any(c.text == target for c in cands)
+
+            max_value = max(c.value for c in cands)
+
             for c in cands:
                 label = 1 if (has_pos and c.text == target) else 0
-                X.append(candidate_features(msgs, vert, c, len(cands)))
+
+                value_rank = (
+                    sum(other.value > c.value for other in cands)
+                    / max(1, len(cands) - 1)
+                )
+
+                X.append(
+                    candidate_features(
+                        msgs,
+                        vert,
+                        c,
+                        len(cands),
+                        max_value,
+                        value_rank,
+                    )
+                )
                 y.append(label)
+
 
         clf = make_pipeline(StandardScaler(), LogisticRegression(max_iter=1000, class_weight="balanced"))
         clf.fit(np.asarray(X, dtype=float), np.asarray(y, dtype=int))
@@ -78,11 +110,32 @@ class PriceRanker:
             ranker.thresholds = ranker.tune_thresholds(df_val)
         return ranker
 
-    def score_candidates(self, messages: list[dict], vertical: str, cands: list[Candidate]) -> np.ndarray:
+    def score_candidates(
+        self,
+        messages: list[dict],
+        vertical: str,
+        cands: list[Candidate],
+    ) -> np.ndarray:
         if not cands:
             return np.array([], dtype=float)
-        X = np.asarray([candidate_features(messages, vertical, c, len(cands)) for c in cands], dtype=float)
+
+        max_value = max(c.value for c in cands)
+
+        X = np.asarray([
+            candidate_features(
+                messages,
+                vertical,
+                c,
+                len(cands),
+                max_value,
+                sum(other.value > c.value for other in cands)
+                / max(1, len(cands) - 1),
+            )
+            for c in cands
+        ], dtype=float)
+
         return self.model.predict_proba(X)[:, 1]
+
 
     def predict_one(self, messages: list[dict], vertical: str) -> str:
         cands = extract_candidates_from_messages(messages)
