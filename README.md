@@ -26,6 +26,15 @@ pip install -r requirements.txt
 
 ## Как воспроизвести `submissions/answer.csv`
 
+> **КОРОТКО**:
+> ```bash
+>python -m venv .venv
+>source .venv/bin/activate
+>pip install -r requirements.txt
+>```
+>test.csv, train.csv, val.csv в директорию datasets  
+>из корне репозитория запустить `python -m src.make_answer --tune-on-val`
+
 Исходные файлы сплитов необходимо разместить в ожидаемой директории вне репозитория согласно настройкам `src/data.py`.
 
 Для генерации итогового файла с подбором порогов на validation выполните:
